@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src https://*.supabase.co;">
+<meta name="referrer" content="no-referrer">
+<title>私密日記</title>
+<style>
+  :root { --bg:#f4efe6; --card:#fffdf8; --ink:#3b3228; --accent:#8a5a44; --muted:#8c8070; --line:#e3d9c8; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:"Noto Sans TC","Microsoft JhengHei",sans-serif; background:var(--bg); color:var(--ink); min-height:100vh; }
+  .hidden { display:none !important; }
+  .center { min-height:100vh; display:flex; align-items:center; justify-content:center; padding:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:28px; box-shadow:0 6px 24px rgba(0,0,0,.08); }
+  #login { width:100%; max-width:380px; text-align:center; }
+  h1 { margin:0 0 6px; font-size:1.5rem; }
+  p.sub { color:var(--muted); margin:0 0 18px; font-size:.9rem; }
+  input, textarea { width:100%; padding:10px 12px; border:1px solid var(--line); border-radius:8px; font:inherit; background:#fff; color:var(--ink); margin-bottom:10px; }
+  textarea { min-height:300px; resize:vertical; line-height:1.7; }
+  button { background:var(--accent); color:#fff; border:0; border-radius:8px; padding:10px 16px; font:inherit; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--accent); border:1px solid var(--accent); }
+  button.danger { background:#a33; }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  .msg { min-height:1.2em; font-size:.85rem; color:#b33; margin-top:8px; }
+  .meter { height:5px; background:var(--line); border-radius:3px; margin:-4px 0 10px; overflow:hidden; }
+  .meter > div { height:100%; width:0; background:#c55; transition:.2s; }
+  #app { max-width:1000px; margin:0 auto; padding:16px; }
+  header { display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; gap:8px; flex-wrap:wrap; }
+  header .btns { display:flex; gap:8px; flex-wrap:wrap; }
+  .layout { display:grid; grid-template-columns:260px 1fr; gap:14px; }
+  @media (max-width:700px){ .layout{grid-template-columns:1fr;} }
+  #list { max-height:70vh; overflow:auto; padding:10px; }
+  .item { padding:10px; border-radius:8px; cursor:pointer; border-bottom:1px solid var(--line); }
+  .item:hover, .item.active { background:#f1e7d6; }
+  .item b { display:block; font-size:.95rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .item small { color:var(--muted); }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .row input[type=date] { width:auto; }
+  .row input.title { flex:1; min-width:160px; }
+  .status { color:var(--muted); font-size:.8rem; }
+</style>
+</head>
+<body>
+
+<div id="login" class="center">
+  <div class="card" id="loginCard" style="width:100%;max-width:380px;text-align:center">
+    <h1>🔒 私密日記</h1>
+    <p class="sub" id="loginSub"></p>
+    <input type="password" id="pw" placeholder="密碼" autocomplete="off">
+    <div id="meterWrap" class="meter hidden"><div id="meterBar"></div></div>
+    <input type="password" id="pw2" class="hidden" placeholder="再次輸入密碼" autocomplete="off">
+    <button id="loginBtn" style="width:100%"></button>
+    <div class="msg" id="loginMsg"></div>
+    <button class="ghost" id="restoreLink" style="width:100%;margin-top:10px">☁ 從雲端還原</button>
+  </div>
+</div>
+
+<div id="app" class="hidden">
+  <header>
+    <h1>📔 我的日記</h1>
+    <div class="btns">
+      <button class="ghost" id="newBtn">＋ 新日記</button>
+      <button class="ghost" id="cloudBtn">☁ 雲端同步</button>
+      <button class="ghost" id="exportBtn">匯出加密備份</button>
+      <button class="ghost" id="importBtn">匯入備份</button>
+      <button class="ghost" id="chgBtn">更改密碼</button>
+      <button id="lockBtn">🔒 鎖定</button>
+    </div>
+  </header>
+  <input type="file" id="file" accept=".json" class="hidden">
+  <div class="layout">
+    <div class="card" id="list"></div>
+    <div class="card">
+      <div class="row">
+        <input type="date" id="date">
+        <input class="title" id="title" placeholder="標題">
+      </div>
+      <textarea id="body" placeholder="今天發生了什麼事…"></textarea>
+      <div class="row">
+        <button id="saveBtn">儲存</button>
+        <button class="danger" id="delBtn">刪除</button>
+        <span class="status" id="status"></span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="chgModal" class="center hidden" style="position:fixed;inset:0;background:rgba(0,0,0,.4)">
+  <div class="card" style="width:100%;max-width:380px">
+    <h1>更改密碼</h1>
+    <input type="password" id="oldPw" placeholder="目前密碼" autocomplete="off">
+    <input type="password" id="newPw" placeholder="新密碼（至少 8 個字元）" autocomplete="off">
+    <input type="password" id="newPw2" placeholder="再次輸入新密碼" autocomplete="off">
+    <div class="row">
+      <button id="chgOk">確認更改</button>
+      <button class="ghost" id="chgCancel">取消</button>
+    </div>
+    <div class="msg" id="chgMsg"></div>
+  </div>
+</div>
+
+<div id="cloudModal" class="center hidden" style="position:fixed;inset:0;background:rgba(0,0,0,.4);overflow:auto">
+  <div class="card" style="width:100%;max-width:420px">
+    <h1>☁ 雲端同步</h1>
+    <p class="sub">日記在本機加密後才上傳，雲端只存密文。</p>
+    <input id="cUrl" placeholder="Supabase URL（https://xxxx.supabase.co）" autocomplete="off">
+    <input id="cAnon" placeholder="Supabase anon public key" autocomplete="off">
+    <div id="cSignedOut">
+      <input id="cEmail" type="email" placeholder="雲端帳號 Email" autocomplete="off">
+      <input id="cPw" type="password" placeholder="雲端帳號密碼（與日記密碼不同）" autocomplete="off">
+      <div class="row"><button id="cLogin">登入</button><button class="ghost" id="cSignup">註冊</button></div>
+    </div>
+    <div id="cSignedIn" class="hidden">
+      <p id="cWho"></p>
+      <div id="cSyncPwWrap" class="hidden">
+        <input id="cSyncPw" type="password" placeholder="雲端日記密碼" autocomplete="off">
+      </div>
+      <div class="row">
+        <button id="cSyncBtn">立即同步</button>
+        <button id="cRestoreBtn">從雲端還原</button>
+        <button class="ghost" id="cLogout">登出雲端</button>
+      </div>
+    </div>
+    <div class="row" style="margin-top:12px"><button class="ghost" id="cClose">關閉</button></div>
+    <div class="msg" id="cloudMsg"></div>
+  </div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+  const K = { meta:'diary.meta', data:'diary.data', fail:'diary.fail' };
+  const ITER = 600000, IDLE_MS = 5 * 60 * 1000;
+  const enc = new TextEncoder(), dec = new TextDecoder();
+  const $ = id => document.getElementById(id);
+  let key = null, entries = [], current = null, idleTimer = null;
+
+  const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
+  const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+
+  async function derive(pw, salt) {
+    const base = await crypto.subtle.importKey('raw', enc.encode(pw), 'PBKDF2', false, ['deriveKey']);
+    return crypto.subtle.deriveKey({ name:'PBKDF2', salt, iterations:ITER, hash:'SHA-256' },
+      base, { name:'AES-GCM', length:256 }, false, ['encrypt','decrypt']);
+  }
+  async function encrypt(k, text) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = await crypto.subtle.encrypt({ name:'AES-GCM', iv }, k, enc.encode(text));
+    return { iv:b64(iv), ct:b64(ct) };
+  }
+  async function decrypt(k, o) {
+    const pt = await crypto.subtle.decrypt({ name:'AES-GCM', iv:unb64(o.iv) }, k, unb64(o.ct));
+    return dec.decode(pt);
+  }
+
+  const getMeta = () => JSON.parse(localStorage.getItem(K.meta) || 'null');
+
+  function setupLogin() {
+    const first = !getMeta();
+    $('loginSub').textContent = first ? '首次使用：請設定主密碼（忘記無法復原）' : '請輸入密碼以解鎖日記';
+    $('loginBtn').textContent = first ? '建立並進入' : '解鎖';
+    $('pw2').classList.toggle('hidden', !first);
+    $('meterWrap').classList.toggle('hidden', !first);
+    $('pw').value = $('pw2').value = ''; $('loginMsg').textContent = '';
+    $('login').classList.remove('hidden'); $('app').classList.add('hidden');
+  }
+
+  function strength(p) {
+    let s = 0;
+    if (p.length >= 8) s++; if (p.length >= 12) s++;
+    if (/[a-z]/.test(p) && /[A-Z]/.test(p)) s++;
+    if (/\d/.test(p)) s++; if (/[^A-Za-z0-9]/.test(p)) s++;
+    return s;
+  }
+  $('pw').addEventListener('input', () => {
+    const s = strength($('pw').value);
+    $('meterBar').style.width = (s * 20) + '%';
+    $('meterBar').style.background = s < 3 ? '#c55' : s < 5 ? '#e0a030' : '#4a9a5a';
+  });
+
+  function lockedOut() {
+    const f = JSON.parse(localStorage.getItem(K.fail) || '{"n":0,"until":0}');
+    return f.until > Date.now() ? Math.ceil((f.until - Date.now()) / 1000) : 0;
+  }
+  function recordFail() {
+    const f = JSON.parse(localStorage.getItem(K.fail) || '{"n":0,"until":0}');
+    f.n++;
+    if (f.n >= 3) f.until = Date.now() + Math.min(2 ** (f.n - 3) * 30000, 3600000);
+    localStorage.setItem(K.fail, JSON.stringify(f));
+  }
+
+  async function submitLogin() {
+    const pw = $('pw').value, msg = $('loginMsg');
+    msg.textContent = '';
+    const wait = lockedOut();
+    if (wait) { msg.textContent = `嘗試次數過多，請 ${wait} 秒後再試`; return; }
+    $('loginBtn').disabled = true;
+    try {
+      const meta = getMeta();
+      if (!meta) {
+        if (pw.length < 8) { msg.textContent = '密碼至少 8 個字元'; return; }
+        if (pw !== $('pw2').value) { msg.textContent = '兩次密碼不一致'; return; }
+        const salt = crypto.getRandomValues(new Uint8Array(16));
+        key = await derive(pw, salt);
+        localStorage.setItem(K.meta, JSON.stringify({ salt:b64(salt), check: await encrypt(key, 'diary-ok') }));
+        entries = [];
+        await persist();
+      } else {
+        const k = await derive(pw, unb64(meta.salt));
+        try { await decrypt(k, meta.check); }
+        catch { recordFail(); msg.textContent = '密碼錯誤'; return; }
+        key = k;
+        localStorage.removeItem(K.fail);
+        const raw = localStorage.getItem(K.data);
+        entries = raw ? JSON.parse(await decrypt(key, JSON.parse(raw))) : [];
+      }
+      showApp();
+    } finally { $('loginBtn').disabled = false; $('pw').value = $('pw2').value = ''; }
+  }
+  $('loginBtn').onclick = submitLogin;
+  ['pw','pw2'].forEach(i => $(i).addEventListener('keydown', e => e.key === 'Enter' && submitLogin()));
+
+  async function persist() {
+    localStorage.setItem(K.data, JSON.stringify(await encrypt(key, JSON.stringify(entries))));
+  }
+
+  function lock() {
+    key = null; entries = []; current = null;
+    $('title').value = $('body').value = ''; $('list').textContent = '';
+    clearTimeout(idleTimer);
+    ['oldPw','newPw','newPw2'].forEach(i => $(i).value = '');
+    $('chgModal').classList.add('hidden');
+    $('cloudModal').classList.add('hidden');
+    ['cPw','cSyncPw'].forEach(i => $(i).value = '');
+    setupLogin();
+  }
+  function resetIdle() {
+    clearTimeout(idleTimer);
+    if (key) idleTimer = setTimeout(lock, IDLE_MS);
+  }
+  ['click','keydown','mousemove','touchstart'].forEach(ev => document.addEventListener(ev, resetIdle, { passive:true }));
+  document.addEventListener('visibilitychange', () => { if (document.hidden && key) lock(); });
+  $('lockBtn').onclick = lock;
+
+  const today = () => new Date().toISOString().slice(0, 10);
+
+  function renderList() {
+    const list = $('list'); list.textContent = '';
+    const visible = entries.filter(e => !e.deleted);
+    if (!visible.length) { list.textContent = '尚無日記'; return; }
+    [...visible].sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id).forEach(e => {
+      const d = document.createElement('div');
+      d.className = 'item' + (current && current.id === e.id ? ' active' : '');
+      const b = document.createElement('b'); b.textContent = e.title || '（無標題）';
+      const s = document.createElement('small'); s.textContent = e.date;
+      d.append(b, s);
+      d.onclick = () => open(e);
+      list.appendChild(d);
+    });
+  }
+  function open(e) {
+    current = e;
+    $('date').value = e.date; $('title').value = e.title; $('body').value = e.body;
+    $('status').textContent = ''; renderList();
+  }
+  function newEntry() {
+    current = null; $('date').value = today(); $('title').value = ''; $('body').value = '';
+    $('status').textContent = ''; renderList(); $('title').focus();
+  }
+  function showApp() {
+    $('login').classList.add('hidden'); $('app').classList.remove('hidden');
+    newEntry(); resetIdle(); autoSync();
+  }
+
+  $('newBtn').onclick = newEntry;
+  $('saveBtn').onclick = async () => {
+    const data = { date:$('date').value || today(), title:$('title').value.trim(), body:$('body').value };
+    if (!data.title && !data.body.trim()) return;
+    if (current) Object.assign(current, data, { mod:Date.now() });
+    else { current = { id:Date.now(), ...data, mod:Date.now() }; entries.push(current); }
+    await persist(); renderList();
+    $('status').textContent = '已加密儲存 ' + new Date().toLocaleTimeString();
+    autoSync();
+  };
+  $('delBtn').onclick = async () => {
+    if (!current) return newEntry();
+    if (!confirm('確定刪除這篇日記？')) return;
+    Object.assign(current, { deleted:true, title:'', body:'', mod:Date.now() });
+    await persist(); newEntry();
+    autoSync();
+  };
+
+  $('exportBtn').onclick = () => {
+    const blob = new Blob([JSON.stringify({ meta:getMeta(), data:JSON.parse(localStorage.getItem(K.data)) })], { type:'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = 'diary-backup-' + today() + '.json'; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  $('importBtn').onclick = () => $('file').click();
+  $('file').onchange = async e => {
+    const f = e.target.files[0]; e.target.value = '';
+    if (!f || !confirm('匯入將覆蓋目前所有日記與密碼，確定？')) return;
+    try {
+      const o = JSON.parse(await f.text());
+      if (!o.meta || !o.data) throw 0;
+      localStorage.setItem(K.meta, JSON.stringify(o.meta));
+      localStorage.setItem(K.data, JSON.stringify(o.data));
+      alert('匯入完成，請用備份當時的密碼重新登入。');
+      lock();
+    } catch { alert('備份檔格式不正確'); }
+  };
+
+  const closeChg = () => {
+    ['oldPw','newPw','newPw2'].forEach(i => $(i).value = '');
+    $('chgMsg').textContent = ''; $('chgModal').classList.add('hidden');
+  };
+  $('chgBtn').onclick = () => { $('chgModal').classList.remove('hidden'); $('oldPw').focus(); };
+  $('chgCancel').onclick = closeChg;
+  $('chgOk').onclick = async () => {
+    const msg = $('chgMsg'), op = $('oldPw').value, np = $('newPw').value;
+    msg.textContent = '';
+    const wait = lockedOut();
+    if (wait) { msg.textContent = `嘗試次數過多，請 ${wait} 秒後再試`; return; }
+    if (np.length < 8) { msg.textContent = '新密碼至少 8 個字元'; return; }
+    if (np !== $('newPw2').value) { msg.textContent = '兩次新密碼不一致'; return; }
+    if (np === op) { msg.textContent = '新密碼不能與目前密碼相同'; return; }
+    $('chgOk').disabled = true;
+    try {
+      const meta = getMeta();
+      try { await decrypt(await derive(op, unb64(meta.salt)), meta.check); }
+      catch { recordFail(); msg.textContent = '目前密碼錯誤'; return; }
+      localStorage.removeItem(K.fail);
+      if (sess()) {
+        try { await syncNow(); }
+        catch (e) { msg.textContent = '更改前需先完成雲端同步：' + (e.needPw ? '雲端密碼不同，請先到雲端同步處理' : e.message); return; }
+      }
+      const salt = crypto.getRandomValues(new Uint8Array(16));
+      key = await derive(np, salt);
+      localStorage.setItem(K.meta, JSON.stringify({ salt:b64(salt), check: await encrypt(key, 'diary-ok') }));
+      await persist();
+      closeChg();
+      if (sess()) {
+        try { await pushReplace(); alert('密碼已更新，並已同步到雲端'); }
+        catch (e) { alert('密碼已在本機更新，但雲端同步失敗：' + e.message + '\n請稍後到「雲端同步」按立即同步。'); }
+      } else alert('密碼已更新');
+    } finally { $('chgOk').disabled = false; }
+  };
+
+  // ---- Cloud sync (Supabase REST, end-to-end encrypted) ----
+  const CK = { cfg:'diary.cfg', sess:'diary.sess' };
+  const jget = (k, d) => JSON.parse(localStorage.getItem(k) || 'null') || d;
+  const cfg = () => jget(CK.cfg, { url:'', anon:'' });
+  const sess = () => jget(CK.sess, null);
+  let needPw = false, syncing = false;
+  const cmsg = (t, ok) => { $('cloudMsg').style.color = ok ? '#2a7a3a' : '#b33'; $('cloudMsg').textContent = t; };
+
+  async function sb(path, opts = {}, auth = true) {
+    const c = cfg();
+    if (!/^https:\/\/[a-z0-9-]+\.supabase\.co\/?$/i.test(c.url)) throw new Error('Supabase URL 格式不正確');
+    const headers = { apikey:c.anon, 'Content-Type':'application/json', ...(opts.headers || {}) };
+    if (auth) headers.Authorization = 'Bearer ' + await accessToken();
+    const r = await fetch(c.url.replace(/\/$/, '') + path, { ...opts, headers });
+    const text = await r.text();
+    let body; try { body = text ? JSON.parse(text) : null; } catch { body = text; }
+    if (!r.ok) {
+      const e = new Error((body && (body.msg || body.message || body.error_description)) || ('HTTP ' + r.status));
+      e.status = r.status; throw e;
+    }
+    return body;
+  }
+  const saveSess = (t, email) => {
+    const s = { access:t.access_token, refresh:t.refresh_token, exp:Date.now() + t.expires_in * 1000, uid:t.user.id, email };
+    localStorage.setItem(CK.sess, JSON.stringify(s)); return s;
+  };
+  async function accessToken() {
+    let s = sess();
+    if (!s) throw new Error('尚未登入雲端');
+    if (s.exp - 60000 < Date.now()) {
+      const t = await sb('/auth/v1/token?grant_type=refresh_token', { method:'POST', body:JSON.stringify({ refresh_token:s.refresh }) }, false);
+      s = saveSess(t, s.email);
+    }
+    return s.access;
+  }
+  const saveCfg = () => localStorage.setItem(CK.cfg, JSON.stringify({ url:$('cUrl').value.trim(), anon:$('cAnon').value.trim() }));
+
+  async function remoteGet() {
+    const rows = await sb(`/rest/v1/diary_vault?select=meta,data,rev&user_id=eq.${sess().uid}`);
+    return rows[0] || null;
+  }
+  async function remotePush(remote, meta, data) {
+    const uid = sess().uid, H = { Prefer:'return=representation' };
+    if (!remote) {
+      try {
+        const r = await sb('/rest/v1/diary_vault', { method:'POST', headers:H, body:JSON.stringify({ user_id:uid, meta, data, rev:1 }) });
+        return r.length > 0;
+      } catch (e) { if (e.status === 409) return false; throw e; }
+    }
+    const r = await sb(`/rest/v1/diary_vault?user_id=eq.${uid}&rev=eq.${remote.rev}`,
+      { method:'PATCH', headers:H, body:JSON.stringify({ meta, data, rev:remote.rev + 1, updated_at:new Date().toISOString() }) });
+    return r.length > 0;
+  }
+  function merge(a, b) {
+    const m = new Map();
+    [...a, ...b].forEach(e => { const o = m.get(e.id); if (!o || (e.mod || 0) > (o.mod || 0)) m.set(e.id, e); });
+    return [...m.values()];
+  }
+  async function syncNow(pw) {
+    if (!key || !sess() || syncing) return;
+    syncing = true;
+    try {
+      for (let i = 0; i < 4; i++) {
+        const remote = await remoteGet();
+        let merged = entries;
+        if (remote) {
+          let rk = key;
+          if (remote.meta.salt !== getMeta().salt) {
+            if (!pw) throw Object.assign(new Error('NEED_PW'), { needPw:true });
+            rk = await derive(pw, unb64(remote.meta.salt));
+            try { await decrypt(rk, remote.meta.check); } catch { throw new Error('雲端日記密碼錯誤'); }
+          }
+          merged = merge(entries, JSON.parse(await decrypt(rk, remote.data)));
+          if (rk !== key) { key = rk; localStorage.setItem(K.meta, JSON.stringify(remote.meta)); }
+        }
+        entries = merged; await persist();
+        if (await remotePush(remote, getMeta(), JSON.parse(localStorage.getItem(K.data)))) {
+          if (current) current = entries.find(e => e.id === current.id) || null;
+          renderList(); return;
+        }
+      }
+      throw new Error('同步衝突，請稍後再試');
+    } finally { syncing = false; }
+  }
+  async function pushReplace() {
+    for (let i = 0; i < 3; i++) {
+      const remote = await remoteGet();
+      if (await remotePush(remote, getMeta(), JSON.parse(localStorage.getItem(K.data)))) return;
+    }
+    throw new Error('同步衝突');
+  }
+  function autoSync() {
+    if (!sess() || !key) return;
+    const st = $('status');
+    syncNow().then(() => { st.textContent += ' ・已同步'; }, () => { st.textContent += ' ・同步失敗（請開啟雲端同步查看）'; });
+  }
+
+  function refreshCloudUi() {
+    const s = sess();
+    $('cSignedOut').classList.toggle('hidden', !!s);
+    $('cSignedIn').classList.toggle('hidden', !s);
+    $('cWho').textContent = s ? '已登入：' + s.email : '';
+    $('cSyncBtn').classList.toggle('hidden', !key);
+    $('cRestoreBtn').classList.toggle('hidden', !!key);
+    $('cSyncPwWrap').classList.toggle('hidden', !!key && !needPw);
+  }
+  function openCloud() {
+    const c = cfg(); $('cUrl').value = c.url; $('cAnon').value = c.anon;
+    needPw = false; cmsg('', true); refreshCloudUi();
+    $('cloudModal').classList.remove('hidden');
+  }
+  const closeCloud = () => { $('cPw').value = $('cSyncPw').value = ''; $('cloudModal').classList.add('hidden'); };
+  const run = fn => async () => {
+    cmsg('', true);
+    try { await fn(); }
+    catch (e) {
+      if (e.needPw) { needPw = true; refreshCloudUi(); cmsg('雲端日記使用不同密碼（可能在其他裝置更改過），請輸入雲端日記密碼', false); }
+      else cmsg(e.message, false);
+    }
+  };
+  async function cloudAuth(signup) {
+    saveCfg();
+    const email = $('cEmail').value.trim();
+    const t = await sb(signup ? '/auth/v1/signup' : '/auth/v1/token?grant_type=password',
+      { method:'POST', body:JSON.stringify({ email, password:$('cPw').value }) }, false);
+    $('cPw').value = '';
+    if (!t.access_token) { cmsg('註冊成功，請到信箱點擊驗證連結後再登入', true); return; }
+    saveSess(t, email); refreshCloudUi(); cmsg('已登入雲端', true);
+  }
+  async function restore() {
+    const remote = await remoteGet();
+    if (!remote) throw new Error('雲端尚無日記資料');
+    const k = await derive($('cSyncPw').value, unb64(remote.meta.salt));
+    try { await decrypt(k, remote.meta.check); } catch { throw new Error('日記密碼錯誤'); }
+    if (getMeta() && !confirm('這會覆蓋本機日記，確定？')) return;
+    localStorage.setItem(K.meta, JSON.stringify(remote.meta));
+    localStorage.setItem(K.data, JSON.stringify(remote.data));
+    localStorage.removeItem(K.fail);
+    closeCloud(); setupLogin();
+    $('loginMsg').style.color = '#2a7a3a'; $('loginMsg').textContent = '已從雲端還原，請輸入日記密碼登入';
+  }
+  $('cloudBtn').onclick = $('restoreLink').onclick = openCloud;
+  $('cClose').onclick = closeCloud;
+  $('cLogin').onclick = run(() => cloudAuth(false));
+  $('cSignup').onclick = run(() => cloudAuth(true));
+  $('cLogout').onclick = () => { localStorage.removeItem(CK.sess); needPw = false; refreshCloudUi(); cmsg('已登出雲端', true); };
+  $('cSyncBtn').onclick = run(async () => {
+    await syncNow($('cSyncPw').value);
+    $('cSyncPw').value = ''; needPw = false; refreshCloudUi();
+    cmsg('同步完成 ' + new Date().toLocaleTimeString(), true);
+  });
+  $('cRestoreBtn').onclick = run(restore);
+
+  if (!window.crypto || !crypto.subtle) {
+    $('loginMsg').textContent = '此瀏覽器不支援加密功能（需 https 或本機檔案）';
+    $('loginBtn').disabled = true;
+  }
+  setupLogin();
+})();
+</script>
+</body>
+</html>
