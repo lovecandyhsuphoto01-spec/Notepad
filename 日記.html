@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+<meta name="referrer" content="no-referrer">
+<title>私密日記</title>
+<style>
+  :root { --bg:#f4efe6; --card:#fffdf8; --ink:#3b3228; --accent:#8a5a44; --muted:#8c8070; --line:#e3d9c8; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:"Noto Sans TC","Microsoft JhengHei",sans-serif; background:var(--bg); color:var(--ink); min-height:100vh; }
+  .hidden { display:none !important; }
+  .center { min-height:100vh; display:flex; align-items:center; justify-content:center; padding:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:28px; box-shadow:0 6px 24px rgba(0,0,0,.08); }
+  #login { width:100%; max-width:380px; text-align:center; }
+  h1 { margin:0 0 6px; font-size:1.5rem; }
+  p.sub { color:var(--muted); margin:0 0 18px; font-size:.9rem; }
+  input, textarea { width:100%; padding:10px 12px; border:1px solid var(--line); border-radius:8px; font:inherit; background:#fff; color:var(--ink); margin-bottom:10px; }
+  textarea { min-height:300px; resize:vertical; line-height:1.7; }
+  button { background:var(--accent); color:#fff; border:0; border-radius:8px; padding:10px 16px; font:inherit; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--accent); border:1px solid var(--accent); }
+  button.danger { background:#a33; }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  .msg { min-height:1.2em; font-size:.85rem; color:#b33; margin-top:8px; }
+  .meter { height:5px; background:var(--line); border-radius:3px; margin:-4px 0 10px; overflow:hidden; }
+  .meter > div { height:100%; width:0; background:#c55; transition:.2s; }
+  #app { max-width:1000px; margin:0 auto; padding:16px; }
+  header { display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; gap:8px; flex-wrap:wrap; }
+  header .btns { display:flex; gap:8px; flex-wrap:wrap; }
+  .layout { display:grid; grid-template-columns:260px 1fr; gap:14px; }
+  @media (max-width:700px){ .layout{grid-template-columns:1fr;} }
+  #list { max-height:70vh; overflow:auto; padding:10px; }
+  .item { padding:10px; border-radius:8px; cursor:pointer; border-bottom:1px solid var(--line); }
+  .item:hover, .item.active { background:#f1e7d6; }
+  .item b { display:block; font-size:.95rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .item small { color:var(--muted); }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .row input[type=date] { width:auto; }
+  .row input.title { flex:1; min-width:160px; }
+  .status { color:var(--muted); font-size:.8rem; }
+</style>
+</head>
+<body>
+
+<div id="login" class="center">
+  <div class="card" id="loginCard" style="width:100%;max-width:380px;text-align:center">
+    <h1>🔒 私密日記</h1>
+    <p class="sub" id="loginSub"></p>
+    <input type="password" id="pw" placeholder="密碼" autocomplete="off">
+    <div id="meterWrap" class="meter hidden"><div id="meterBar"></div></div>
+    <input type="password" id="pw2" class="hidden" placeholder="再次輸入密碼" autocomplete="off">
+    <button id="loginBtn" style="width:100%"></button>
+    <div class="msg" id="loginMsg"></div>
+  </div>
+</div>
+
+<div id="app" class="hidden">
+  <header>
+    <h1>📔 我的日記</h1>
+    <div class="btns">
+      <button class="ghost" id="newBtn">＋ 新日記</button>
+      <button class="ghost" id="exportBtn">匯出加密備份</button>
+      <button class="ghost" id="importBtn">匯入備份</button>
+      <button class="ghost" id="chgBtn">更改密碼</button>
+      <button id="lockBtn">🔒 鎖定</button>
+    </div>
+  </header>
+  <input type="file" id="file" accept=".json" class="hidden">
+  <div class="layout">
+    <div class="card" id="list"></div>
+    <div class="card">
+      <div class="row">
+        <input type="date" id="date">
+        <input class="title" id="title" placeholder="標題">
+      </div>
+      <textarea id="body" placeholder="今天發生了什麼事…"></textarea>
+      <div class="row">
+        <button id="saveBtn">儲存</button>
+        <button class="danger" id="delBtn">刪除</button>
+        <span class="status" id="status"></span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+  const K = { meta:'diary.meta', data:'diary.data', fail:'diary.fail' };
+  const ITER = 600000, IDLE_MS = 5 * 60 * 1000;
+  const enc = new TextEncoder(), dec = new TextDecoder();
+  const $ = id => document.getElementById(id);
+  let key = null, entries = [], current = null, idleTimer = null;
+
+  const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
+  const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+
+  async function derive(pw, salt) {
+    const base = await crypto.subtle.importKey('raw', enc.encode(pw), 'PBKDF2', false, ['deriveKey']);
+    return crypto.subtle.deriveKey({ name:'PBKDF2', salt, iterations:ITER, hash:'SHA-256' },
+      base, { name:'AES-GCM', length:256 }, false, ['encrypt','decrypt']);
+  }
+  async function encrypt(k, text) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = await crypto.subtle.encrypt({ name:'AES-GCM', iv }, k, enc.encode(text));
+    return { iv:b64(iv), ct:b64(ct) };
+  }
+  async function decrypt(k, o) {
+    const pt = await crypto.subtle.decrypt({ name:'AES-GCM', iv:unb64(o.iv) }, k, unb64(o.ct));
+    return dec.decode(pt);
+  }
+
+  const getMeta = () => JSON.parse(localStorage.getItem(K.meta) || 'null');
+
+  function setupLogin() {
+    const first = !getMeta();
+    $('loginSub').textContent = first ? '首次使用：請設定主密碼（忘記無法復原）' : '請輸入密碼以解鎖日記';
+    $('loginBtn').textContent = first ? '建立並進入' : '解鎖';
+    $('pw2').classList.toggle('hidden', !first);
+    $('meterWrap').classList.toggle('hidden', !first);
+    $('pw').value = $('pw2').value = ''; $('loginMsg').textContent = '';
+    $('login').classList.remove('hidden'); $('app').classList.add('hidden');
+  }
+
+  function strength(p) {
+    let s = 0;
+    if (p.length >= 8) s++; if (p.length >= 12) s++;
+    if (/[a-z]/.test(p) && /[A-Z]/.test(p)) s++;
+    if (/\d/.test(p)) s++; if (/[^A-Za-z0-9]/.test(p)) s++;
+    return s;
+  }
+  $('pw').addEventListener('input', () => {
+    const s = strength($('pw').value);
+    $('meterBar').style.width = (s * 20) + '%';
+    $('meterBar').style.background = s < 3 ? '#c55' : s < 5 ? '#e0a030' : '#4a9a5a';
+  });
+
+  function lockedOut() {
+    const f = JSON.parse(localStorage.getItem(K.fail) || '{"n":0,"until":0}');
+    return f.until > Date.now() ? Math.ceil((f.until - Date.now()) / 1000) : 0;
+  }
+  function recordFail() {
+    const f = JSON.parse(localStorage.getItem(K.fail) || '{"n":0,"until":0}');
+    f.n++;
+    if (f.n >= 3) f.until = Date.now() + Math.min(2 ** (f.n - 3) * 30000, 3600000);
+    localStorage.setItem(K.fail, JSON.stringify(f));
+  }
+
+  async function submitLogin() {
+    const pw = $('pw').value, msg = $('loginMsg');
+    msg.textContent = '';
+    const wait = lockedOut();
+    if (wait) { msg.textContent = `嘗試次數過多，請 ${wait} 秒後再試`; return; }
+    $('loginBtn').disabled = true;
+    try {
+      const meta = getMeta();
+      if (!meta) {
+        if (pw.length < 8) { msg.textContent = '密碼至少 8 個字元'; return; }
+        if (pw !== $('pw2').value) { msg.textContent = '兩次密碼不一致'; return; }
+        const salt = crypto.getRandomValues(new Uint8Array(16));
+        key = await derive(pw, salt);
+        localStorage.setItem(K.meta, JSON.stringify({ salt:b64(salt), check: await encrypt(key, 'diary-ok') }));
+        entries = [];
+        await persist();
+      } else {
+        const k = await derive(pw, unb64(meta.salt));
+        try { await decrypt(k, meta.check); }
+        catch { recordFail(); msg.textContent = '密碼錯誤'; return; }
+        key = k;
+        localStorage.removeItem(K.fail);
+        const raw = localStorage.getItem(K.data);
+        entries = raw ? JSON.parse(await decrypt(key, JSON.parse(raw))) : [];
+      }
+      showApp();
+    } finally { $('loginBtn').disabled = false; $('pw').value = $('pw2').value = ''; }
+  }
+  $('loginBtn').onclick = submitLogin;
+  ['pw','pw2'].forEach(i => $(i).addEventListener('keydown', e => e.key === 'Enter' && submitLogin()));
+
+  async function persist() {
+    localStorage.setItem(K.data, JSON.stringify(await encrypt(key, JSON.stringify(entries))));
+  }
+
+  function lock() {
+    key = null; entries = []; current = null;
+    $('title').value = $('body').value = ''; $('list').textContent = '';
+    clearTimeout(idleTimer);
+    setupLogin();
+  }
+  function resetIdle() {
+    clearTimeout(idleTimer);
+    if (key) idleTimer = setTimeout(lock, IDLE_MS);
+  }
+  ['click','keydown','mousemove','touchstart'].forEach(ev => document.addEventListener(ev, resetIdle, { passive:true }));
+  document.addEventListener('visibilitychange', () => { if (document.hidden && key) lock(); });
+  $('lockBtn').onclick = lock;
+
+  const today = () => new Date().toISOString().slice(0, 10);
+
+  function renderList() {
+    const list = $('list'); list.textContent = '';
+    if (!entries.length) { list.textContent = '尚無日記'; return; }
+    [...entries].sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id).forEach(e => {
+      const d = document.createElement('div');
+      d.className = 'item' + (current && current.id === e.id ? ' active' : '');
+      const b = document.createElement('b'); b.textContent = e.title || '（無標題）';
+      const s = document.createElement('small'); s.textContent = e.date;
+      d.append(b, s);
+      d.onclick = () => open(e);
+      list.appendChild(d);
+    });
+  }
+  function open(e) {
+    current = e;
+    $('date').value = e.date; $('title').value = e.title; $('body').value = e.body;
+    $('status').textContent = ''; renderList();
+  }
+  function newEntry() {
+    current = null; $('date').value = today(); $('title').value = ''; $('body').value = '';
+    $('status').textContent = ''; renderList(); $('title').focus();
+  }
+  function showApp() {
+    $('login').classList.add('hidden'); $('app').classList.remove('hidden');
+    newEntry(); resetIdle();
+  }
+
+  $('newBtn').onclick = newEntry;
+  $('saveBtn').onclick = async () => {
+    const data = { date:$('date').value || today(), title:$('title').value.trim(), body:$('body').value };
+    if (!data.title && !data.body.trim()) return;
+    if (current) Object.assign(current, data);
+    else { current = { id:Date.now(), ...data }; entries.push(current); }
+    await persist(); renderList();
+    $('status').textContent = '已加密儲存 ' + new Date().toLocaleTimeString();
+  };
+  $('delBtn').onclick = async () => {
+    if (!current) return newEntry();
+    if (!confirm('確定刪除這篇日記？')) return;
+    entries = entries.filter(e => e !== current);
+    await persist(); newEntry();
+  };
+
+  $('exportBtn').onclick = () => {
+    const blob = new Blob([JSON.stringify({ meta:getMeta(), data:JSON.parse(localStorage.getItem(K.data)) })], { type:'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = 'diary-backup-' + today() + '.json'; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  $('importBtn').onclick = () => $('file').click();
+  $('file').onchange = async e => {
+    const f = e.target.files[0]; e.target.value = '';
+    if (!f || !confirm('匯入將覆蓋目前所有日記與密碼，確定？')) return;
+    try {
+      const o = JSON.parse(await f.text());
+      if (!o.meta || !o.data) throw 0;
+      localStorage.setItem(K.meta, JSON.stringify(o.meta));
+      localStorage.setItem(K.data, JSON.stringify(o.data));
+      alert('匯入完成，請用備份當時的密碼重新登入。');
+      lock();
+    } catch { alert('備份檔格式不正確'); }
+  };
+
+  $('chgBtn').onclick = async () => {
+    const np = prompt('輸入新密碼（至少 8 個字元）：');
+    if (!np) return;
+    if (np.length < 8) return alert('密碼太短');
+    if (np !== prompt('再次輸入新密碼：')) return alert('兩次不一致');
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    key = await derive(np, salt);
+    localStorage.setItem(K.meta, JSON.stringify({ salt:b64(salt), check: await encrypt(key, 'diary-ok') }));
+    await persist();
+    alert('密碼已更新');
+  };
+
+  if (!window.crypto || !crypto.subtle) {
+    $('loginMsg').textContent = '此瀏覽器不支援加密功能（需 https 或本機檔案）';
+    $('loginBtn').disabled = true;
+  }
+  setupLogin();
+})();
+</script>
+</body>
+</html>
