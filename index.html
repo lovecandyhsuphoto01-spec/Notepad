@@ -39,6 +39,9 @@
   .row input[type=date] { width:auto; }
   .row input.title { flex:1; min-width:160px; }
   .status { color:var(--muted); font-size:.8rem; }
+  select { width:100%; padding:9px 10px; border:1px solid var(--line); border-radius:8px; font:inherit; background:#fff; color:var(--ink); margin-bottom:10px; }
+  .row input.cat { width:140px; margin-bottom:0; }
+  .tag { display:inline-block; background:#eadcc4; color:var(--accent); border-radius:10px; padding:0 8px; font-size:.75rem; margin-left:6px; }
 </style>
 </head>
 <body>
@@ -70,10 +73,15 @@
   </header>
   <input type="file" id="file" accept=".json" class="hidden">
   <div class="layout">
-    <div class="card" id="list"></div>
+    <div>
+      <select id="filter"></select>
+      <div class="card" id="list"></div>
+    </div>
     <div class="card">
       <div class="row">
         <input type="date" id="date">
+        <input class="cat" id="cat" list="catList" placeholder="分類" maxlength="30">
+        <datalist id="catList"></datalist>
         <input class="title" id="title" placeholder="標題">
       </div>
       <textarea id="body" placeholder="今天發生了什麼事…"></textarea>
@@ -227,7 +235,8 @@
 
   function lock() {
     key = null; entries = []; current = null;
-    $('title').value = $('body').value = ''; $('list').textContent = '';
+    $('title').value = $('body').value = $('cat').value = ''; $('list').textContent = '';
+    $('filter').textContent = ''; $('catList').textContent = '';
     clearTimeout(idleTimer);
     ['oldPw','newPw','newPw2'].forEach(i => $(i).value = '');
     $('chgModal').classList.add('hidden');
@@ -245,15 +254,33 @@
 
   const today = () => new Date().toISOString().slice(0, 10);
 
+  const ALL = '\u0000all', NONE = '\u0000none';
+  function refreshCats() {
+    const cats = [...new Set(entries.filter(e => !e.deleted && e.cat).map(e => e.cat))].sort();
+    const f = $('filter'), prev = f.value || ALL;
+    f.textContent = '';
+    const add = (v, t) => { const o = document.createElement('option'); o.value = v; o.textContent = t; f.appendChild(o); };
+    add(ALL, '全部分類');
+    cats.forEach(c => add(c, c));
+    if (entries.some(e => !e.deleted && !e.cat)) add(NONE, '未分類');
+    f.value = [...f.options].some(o => o.value === prev) ? prev : ALL;
+    const dl = $('catList'); dl.textContent = '';
+    cats.forEach(c => { const o = document.createElement('option'); o.value = c; dl.appendChild(o); });
+  }
+  $('filter').onchange = () => renderList();
+
   function renderList() {
     const list = $('list'); list.textContent = '';
-    const visible = entries.filter(e => !e.deleted);
+    refreshCats();
+    const fv = $('filter').value;
+    const visible = entries.filter(e => !e.deleted && (fv === ALL || (fv === NONE ? !e.cat : e.cat === fv)));
     if (!visible.length) { list.textContent = '尚無日記'; return; }
     [...visible].sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id).forEach(e => {
       const d = document.createElement('div');
       d.className = 'item' + (current && current.id === e.id ? ' active' : '');
       const b = document.createElement('b'); b.textContent = e.title || '（無標題）';
       const s = document.createElement('small'); s.textContent = e.date;
+      if (e.cat) { const t = document.createElement('span'); t.className = 'tag'; t.textContent = e.cat; s.appendChild(t); }
       d.append(b, s);
       d.onclick = () => open(e);
       list.appendChild(d);
@@ -261,11 +288,12 @@
   }
   function open(e) {
     current = e;
-    $('date').value = e.date; $('title').value = e.title; $('body').value = e.body;
+    $('date').value = e.date; $('cat').value = e.cat || ''; $('title').value = e.title; $('body').value = e.body;
     $('status').textContent = ''; renderList();
   }
   function newEntry() {
     current = null; $('date').value = today(); $('title').value = ''; $('body').value = '';
+    const fv = $('filter').value; $('cat').value = (fv && fv !== ALL && fv !== NONE) ? fv : '';
     $('status').textContent = ''; renderList(); $('title').focus();
   }
   function showApp() {
@@ -275,7 +303,7 @@
 
   $('newBtn').onclick = newEntry;
   $('saveBtn').onclick = async () => {
-    const data = { date:$('date').value || today(), title:$('title').value.trim(), body:$('body').value };
+    const data = { date:$('date').value || today(), title:$('title').value.trim(), cat:$('cat').value.trim(), body:$('body').value };
     if (!data.title && !data.body.trim()) return;
     if (current) Object.assign(current, data, { mod:Date.now() });
     else { current = { id:Date.now(), ...data, mod:Date.now() }; entries.push(current); }
